@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { createLocalBackend } from "../backend.mjs";
+import { HostedBackend } from "../hosted/backend.mjs";
+import { AdminService } from "../service.mjs";
+import { createPanelServer } from "../server.mjs";
+
+const local = await createLocalBackend(), service = new AdminService(local.backend), server = createPanelServer(service);
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const browser = await chromium.launch(process.env.SHAMROCK_CHROMIUM_PATH ? { executablePath: process.env.SHAMROCK_CHROMIUM_PATH } : {});
+try {
+  const host = Object.create(HostedBackend.prototype);
+  host.identity = () => local.backend.identity(); host.post = (path, body) => local.backend.post(path, body);
+  const snapshot = await service.snapshot(), event = snapshot.events.find(value => value.eventId === "veterans");
+  const { version, ...fields } = event;
+  const flightIds = snapshot.eventFlights.filter(row => row.eventId === event.eventId).map(row => row.flightId);
+  const proposal = await service.propose("event.upsert", { ...fields, expectedVersion: version,
+    label: "Fictional receipt rehearsal", flightIds });
+  service.store.prepare("UPDATE proposals SET state='retryable' WHERE id=?").run(proposal.id);
+  const preview = await service.propose("event.upsert", { ...fields, expectedVersion: version,
+    label: "Preview for the next training week", flightIds });
+  const page = await browser.newPage({viewport:{width:1366,height:900}}), errors = [];
+  let receiptCalls = 0, failReceipt = true, release;
+  const held = new Promise(resolve => { release = resolve; });
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/api/state*", async route => route.fulfill({ json: {
+    manifest: await host.panelManifest(), transport: "paged-v1", reportingTime: Date.now(), receiptsDeferred: true, meta: { hosted: true },
+  } }));
+  await page.route("**/api/page", async route => route.fulfill({ json: await host.page(route.request().postDataJSON()) }));
+  await page.route("**/api/receipts", async route => {
+    receiptCalls++;
+    if (receiptCalls === 1) await held;
+    if (failReceipt) return route.fulfill({ status: 503, json: { error: { message: "Saved changes are temporarily unavailable." } } });
+    return route.fulfill({ json: { contractVersion: "admin-receipts-v1", receipts: await service.history() } });
+  });
+  const now=Date.now();
+  const dates=Array.from({length:7},(_,i)=>new Date(now-(6-i)*86400000).toISOString().slice(0,10));
+  const queue={waiting:0,working:0,expired:0,oldestWaiting:null,confirmedAt:new Date(now-3600000).toISOString()};
+  const failure={at:now-3*60000,state:"failed",reason:"readback"};
+  const monitor={checkedAt:now,accepting:true,sheets:{...queue,waiting:2,oldestWaiting:new Date(now-9*60000).toISOString()},forms:queue,
+    mailAttention:1,publisher:{latest:failure,lastFailure:failure,publishedAt:now-3600000},
+    activity:dates.map((date,i)=>({date,requests:[4,9,6,15,8,11,2][i],notices:[7,2,12,4,21,9,1][i]}))};
+  let statusReads=0, statusError=false, usageConnected=true;
+  await page.route("**/api/system/status",route=>{
+    statusReads++;
+    return statusError ? route.fulfill({status:503,json:{error:{message:"Unavailable"}}}) : route.fulfill({json:monitor});
+  });
+  await page.route("**/api/system/usage",route=>route.fulfill({json:!usageConnected ? {state:"unconfigured"} : {state:"ready",days:dates.map((date,i)=>
+    ({date,rowsRead:[null,32021,28009,55024,33092,22019,15042][i],rowsWritten:[null,41,36,53,42,32,19][i]}))}}));
+  const navigate = title => page.getByRole("navigation").getByRole("link", { name: title, exact: true }).click();
+  await page.goto(`http://127.0.0.1:${server.address().port}/events`);
+  await page.getByRole("button", { name: "Edit Veterans Day", exact: true }).waitFor();
+  assert.equal(receiptCalls, 0, "Events does not fetch saved changes");
+  assert.equal(statusReads,0,"monitor reads are scoped to System tools");
+  await navigate("System tools");
+  await page.getByRole("status", { name:"Loading saved changes", exact:true }).waitFor();
+  const emptyHistory = page.getByText("When you prepare a change for review, it will appear here.");
+  assert.equal(await emptyHistory.count(), 0, "unloaded receipts are not empty history");
+  release();
+  await page.getByRole("button", { name: "Retry loading changes", exact: true }).waitFor();
+  failReceipt = false;
+  await page.getByRole("button", { name: "Retry loading changes", exact: true }).click();
+  const history = page.getByRole("region", {name:"Your change history"});
+  const record = history.getByRole("listitem").filter({hasText:"Fictional receipt rehearsal"});
+  await record.getByText("Needs retry", {exact:true}).waitFor();
+  assert.equal(receiptCalls, 2);
+  assert.equal(new URL(page.url()).pathname, "/system");
+  assert.equal(await page.title(), "System tools | SHAMROCK");
+  assert.equal(await page.locator(".system-tools summary").count(), 0);
+  assert.equal(await page.getByText("Database usage in this tab").count(), 0);
+  await page.getByText("Spreadsheet sync failed",{exact:true}).waitFor();
+  await page.getByText("Database rows read",{exact:true}).waitFor();
+  assert.equal(statusReads,1,"status loads automatically");
+  const filter = history.getByRole("checkbox", {name:/Needs follow-up only/});
+  await history.getByText("Preview only", {exact:true}).waitFor();
+  await filter.check();
+  assert.equal(await history.getByText("Preview only", {exact:true}).count(), 0);
+  assert.equal(await record.count(), 1);
+  await filter.uncheck();
+
+  for (const [width, charts, historyColumns] of [[768,1,1],[1024,1,3],[1366,2,3]]) {
+    await page.setViewportSize({width,height:900});
+    const columns = locator => locator.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+    assert.equal(await columns(page.locator(".system-plots")), charts, "System charts at "+width+"px");
+    assert.equal(await columns(record), historyColumns, "Change history at "+width+"px");
+  }
+
+  const overall=page.getByRole("region",{name:"Current system status"});
+  assert.equal(await overall.getByRole("link",{name:"Review outgoing mail"}).getAttribute("href"),"/mail");
+  assert.equal(await page.getByRole("list",{name:"Database rows read by day"}).getByRole("listitem").count(),7);
+  const refresh=page.getByRole("button", {name:"Refresh status"});
+  monitor.publisher.latest={state:"idle",at:now-20*60000,reason:null};
+  await refresh.click();
+  await overall.getByText("Workbook publisher overdue",{exact:true}).waitFor();
+  statusError=true;
+  await refresh.click();
+  await page.getByRole("alert").filter({hasText:"System status is unavailable"}).waitFor();
+  assert.equal(await overall.count(),0);
+  statusError=false;
+  const publisher=monitor.publisher;
+  monitor.publisher=null;
+  monitor.mailAttention=0;
+  usageConnected=false;
+  await refresh.click();
+  await overall.getByText("Publisher status unconfirmed",{exact:true}).waitFor();
+  await page.getByText("Database usage monitoring is not connected.").waitFor();
+  monitor.publisher={...publisher,latest:{state:"published",at:now,reason:null}};
+  await refresh.click();
+  await overall.getByText("No current alerts",{exact:true}).waitFor();
+  await page.getByText("Published ·",{exact:false}).first().waitFor();
+  assert.equal(await overall.getByText("Spreadsheet sync failed",{exact:true}).count(),0);
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await record.getByRole("button", {name:"Retry save", exact:true}).click();
+  await record.getByText("Saved", {exact:true}).waitFor();
+  assert.equal(await record.getByRole("button").count(), 0);
+  await filter.check();
+  await history.getByText("None of these changes need follow-up.").waitFor();
+  await filter.uncheck();
+  await page.setViewportSize({width:1366,height:900});
+  assert.equal((await service.history()).find(row => row.id === preview.id).state, "proposed");
+  assert.equal((await service.history()).find(row => row.id === proposal.id).state, "complete");
+  assert.equal((await service.snapshot()).events.find(value => value.eventId === event.eventId).label, "Fictional receipt rehearsal");
+  const afterApply = receiptCalls;
+  monitor.mailAttention=1;
+  await refresh.click();
+  await page.getByRole("link", {name:"Review outgoing mail", exact:true}).click();
+  await page.getByPlaceholder("Find mail").waitFor();
+  await navigate("Events");
+  await page.getByRole("button", { name: "Edit Fictional receipt rehearsal", exact: true }).waitFor();
+  assert.equal(receiptCalls, afterApply, "leaving receipt screens starts no extra receipt reads");
+  const semesterReceipts = page.waitForResponse(response => response.url().endsWith("/api/receipts"));
+  await navigate("Semester planning");
+  await semesterReceipts;
+  await page.waitForFunction(() => !document.body.textContent.includes("Loading saved changes"));
+  assert(receiptCalls > afterApply, "Semester loads its saved preparation plans on demand");
+  // The later event save makes this older preview stale. Retry must show the new outcome.
+  service.store.prepare("UPDATE proposals SET state='retryable' WHERE id=?").run(preview.id);
+  await navigate("System tools");
+  const stale = history.getByRole("listitem").filter({hasText:"Preview for the next training week"});
+  await stale.getByRole("button", {name:"Retry save"}).click();
+  await stale.getByText("Needs review", {exact:true}).waitFor();
+  assert.equal(await stale.getByRole("button").count(), 0);
+  assert.equal((await service.history()).find(row => row.id === preview.id).state, "conflict");
+  await page.route("**/api/receipts", route => route.fulfill({json:{contractVersion:"admin-receipts-v1", receipts:[]}}));
+  await page.reload();
+  await emptyHistory.waitFor();
+  assert.equal(await history.getByRole("listitem").count(), 0);
+  assert.deepEqual(errors, []);
+  console.log("PASS: automatic failure monitoring, usage graphs, status recovery, personal change history, follow-up filtering, mobile retry, stale-change review, and Semester receipts.");
+} finally {
+  await browser.close(); await new Promise(resolve => server.close(resolve)); service.close(); await local.dispose();
+}

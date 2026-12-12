@@ -1,0 +1,519 @@
+# SHAMROCK Operator Feature Catalog
+
+The web panel and original Google Forms and Sheets now use D1. Existing bookmarks still work. Operators can review the [production and recovery procedure](../runbooks/D1_PRODUCTION_CUTOVER.md).
+
+This is the operator-facing feature catalog for SHAMROCK. Keep it concise, current, and free of secrets, raw IDs, personal emails, phone numbers, and cadet data.
+
+Use this file to answer: what does the feature do, where does an operator use it, what data does it touch, and how can it be validated after a change?
+
+Internal architecture rules live in `docs/system/SYSTEM_SPEC.md`. Deployment and recovery procedures live in `docs/runbooks/OPERATOR_RUNBOOK.md`.
+
+## Web Sign-in
+
+Choose **Sign in with Google** or **Sign in with Email**. Use your school email
+and password on the email screen, or select **Send email code**.
+Either method opens the same SHAMROCK account for the same verified address.
+Opening a workspace bookmark shows the page layout while SHAMROCK checks your session.
+The navigation links appear once your access is confirmed. In **Submit attendance**,
+choose the event and check the cadets who attended. The submit and draft buttons
+stay above the roster while it loads. **My Flight** keeps the event picker above the roll.
+
+New cadets can open `https://shamrock.afrotc.org/?join=1`, create an account
+and complete their Directory profile. Email/password users verify their inbox once
+at setup, then use their password on later visits. Existing cadets using a new
+school email can choose **Use my existing profile** and verify their original
+school inbox. In **My profile**, open **Account settings** beneath your sign-in email to add a verified school
+email or change your password. **School email** shows the address already linked to your account. Choose **Add another school email** only to link an additional address. **Continue to password setup** confirms access to your inbox when a fresh verification is needed. An unrelated person's profile is never attached by name.
+
+Existing Directory, Flight and staff permission checks still apply. These login
+methods do not change Google Sheets or Forms access. Validate an existing account,
+a new profile, alternate-email recovery, reset and revoked access after release.
+See [account setup and recovery](../../apps/admin/hosted/README.md#password-accounts-alternate-emails-and-onboarding).
+
+## Feature Index
+
+| Feature | Primary Surfaces | Entry Points | Status |
+| --- | --- | --- | --- |
+| Setup and repair | Backend/admin workbook, frontend/main workbook, forms, triggers | Backend SHAMROCK menu, `setup` Apps Script function | Active |
+| Semester/year transition | Backend/admin workbook, frontend/main workbook, forms, triggers | Backend SHAMROCK menu, v2 transition actions | Active |
+| Directory sync | Directory Backend, frontend Directory, Directory Form | Backend SHAMROCK menu, form submit trigger, periodic reconciliation | Active |
+| Attendance | Attendance Backend, frontend Attendance, Attendance Form, Events Backend | Form submit trigger, backend menu actions | Active |
+| Excusals | Excusals Backend, Excusals Management workbook, Excusal Form | Form submit trigger, edit trigger, backend menu actions | Active |
+| Live menu progress | Backend/admin workbook | Every SHAMROCK menu action | Active |
+| Audit logging | Audit Backend, Apps Script logs | Menu action wrappers, service calls | Active |
+| Formatting and protections | Frontend/main workbook, backend/admin workbook | Setup and maintenance menu actions | Active |
+
+## Setup And Repair
+
+### Purpose
+
+Setup keeps an existing SHAMROCK environment aligned with the supported workbook/form structure. It can also provision a fresh environment, but day-to-day use is repair and verification.
+
+### Operator Entry Points
+
+- Backend/admin workbook: SHAMROCK menu.
+- Apps Script editor: `setup` global function when menu access is unavailable.
+
+The frontend/main workbook intentionally does not expose admin menus.
+
+### Data Touched
+
+- Main/frontend workbook tabs.
+- Admin/backend workbook tabs.
+- Attendance, Excusal, and Directory forms.
+- Script Properties for environment-specific resource IDs and feature flags.
+- Installable triggers.
+
+### Safeguards
+
+- Setup is intended to be idempotent and safe to re-run.
+- Setup should repair missing tabs, headers, validations, protections, form destinations, and triggers.
+- Resource IDs are stored in Script Properties, not source code.
+- Menu actions write structured logs and auditable rows when they mutate state.
+
+### Validation
+
+- Open the backend/admin workbook and confirm SHAMROCK menus load.
+- Open the frontend/main workbook and confirm admin menus do not load.
+- Run setup once and confirm completion without duplicate tabs or duplicate form items.
+- Confirm required forms collect verified responder email.
+- Confirm Audit Backend receives paired `started` and `ok` rows for a harmless menu action such as menu help.
+
+## Directory
+
+### Purpose
+
+Directory is the authoritative roster source for cadets and drives attendance, leadership lookups, form choices, and frontend display.
+
+Cadet rank and cadet leadership role live on Directory. A Leadership refresh replaces every Directory-backed Leadership row, then republishes only active cadets with current command/advisor roles: wing commander, deputy wing commander, operations group commander/deputy, canonical operational squadron commanders, flight commanders, deputy flight commanders, and senior/deputy GMC advisor. Squadron commander routing is limited to Blue and Gold; Mission Support and Abroad are not squadron-command routing roles. This removes stale former leaders while preserving cadre/manual contacts that do not originate in Directory. Leadership sorts non-cadet ranks and honorifics above cadet ranks before applying command hierarchy and name tiebreakers. Leadership does not store separate flight/squadron columns; unit routing comes from role names such as `Alpha Flight Commander` or `Blue Squadron Commander`.
+The frontend and backend Directory v2 order starts with `Last Name`, `First Name`, `Year`, `Flight`, `Sqdn`, `Rank`, `Role`, then `University` and the remaining contact/academic fields. Rows use the canonical senior-to-junior display order, with AS500 below AS300 and above AS250 and AF Civ below AS100. AF Civ may be paired with any class year and does not receive a cadet rank. Legacy Directory `source` and freeform Directory `notes` columns are not part of the v2 baseline. Frontend `Year` and `Photo Link` columns are 100 px. `Photo Link` cells render authoritative Google Drive URLs/file IDs as file smart chips; formatting-only actions preserve existing chips without rewriting their visible filename labels.
+
+In the web admin view, open **Cadets**, edit the cadet, change only **Flight Path** to **Dropped**, then review and apply the change. The cadet leaves the active roster and their attendance history is retained. If a change affects managed Google permissions, SHAMROCK directs you to a permission manager. Membership in the Cadet Drive can still grant access to view the sheet.
+
+Rows marked `Inactive`, `Commissioned`, or `Dropped` in `Flight Path` stay in Directory Backend for recordkeeping but are excluded from frontend Directory, derived Leadership, Attendance, and form cadet choices.
+
+### Operator Entry Points
+
+- Backend/admin workbook Directory Backend edits.
+- Directory Form submissions.
+- Backend SHAMROCK menu sync and repair actions. Sync Directory also refreshes the frontend Data Legend dependency, updates existing Directory Form choice questions in place—including the current dorm list—and reapplies archive-style cell validation without creating typed table columns.
+
+### Data Touched
+
+- Directory Backend.
+- Frontend Directory.
+- Leadership Backend and frontend Leadership for cadets with assigned roles.
+- Attendance matrix rebuild inputs.
+- Form choice regeneration inputs.
+
+### Validation
+
+- Add or update a test-safe directory row in the backend.
+- Run the directory sync action.
+- Confirm the frontend Directory reflects the backend.
+- Confirm the frontend Directory column order starts `Last Name`, `First Name`, `Year`, `Flight`, `Sqdn`, `Rank`, `Role`, `University`.
+- Confirm the frontend Data Legend includes `cadet_rank_options`, non-cadet `rank_options`, and `honorific_options`; Directory controlled columns use the same cell-validation presentation as the newest Directory archive; Directory `Rank` is strict cadet-rank validation with plain-text display; Leadership `Rank` accepts cadet ranks, non-cadet ranks, and honorifics with plain-text display; and Directory `Email` is free text with no stale dropdown.
+- Confirm frontend Directory `Photo Link` values backed by Google Drive file URLs display as file chips, formatting does not replace them with filename text, and both `Year` and `Photo Link` remain 100 px.
+- Confirm the Directory Form Dorm question matches the canonical Data Legend dorm list without creating a replacement question or response column.
+- Confirm Directory, Leadership, Attendance, and Data Legend are real Google Sheets tables, not only visually formatted ranges, and their table column types remain unset.
+- Confirm `Inactive`, `Commissioned`, and `Dropped` rows are absent from operational frontend views.
+- Confirm a Directory-backed cadet who becomes non-operational or loses an eligible role is removed from Leadership Backend and the frontend Leadership view on the next refresh.
+- If the row has a Leadership-eligible role, confirm Leadership reflects rank, role, email, and phone from Directory; phone values should display as `+1 (###) ###-####`, and flight/squadron commander role names should include the unit name.
+- Confirm attendance/form rebuild actions use active cadets only.
+
+## Semester And Academic Year Transition
+
+### Purpose
+
+The v2 transition workflow prepares SHAMROCK for a new semester or academic year through an operator-guided wizard.
+
+### Operator Entry Points
+
+- Backend/admin workbook: SHAMROCK menu -> Setup & Automations -> Transfer to new semester (v2).
+- Backend/admin workbook: SHAMROCK menu -> Setup & Automations -> Transfer to new academic year (v2).
+
+### Data Touched
+
+- Frontend Leadership, Directory, and Attendance archives.
+- Backend Leadership, Directory, Events, Attendance, and Excusals archives.
+- Directory Backend roster fields.
+- Events Backend generated term events.
+- Attendance Backend, Excusals Backend, and form response rows.
+- Attendance, Excusals, and Directory forms/triggers.
+
+### Safeguards
+
+- The wizard saves a draft after each prompt and does not mutate data until final confirmation.
+- Current core frontend sheets are copied, locked, and hidden with term labels. Copied table objects are renamed to match the archive sheet names, such as `Spring 2026 Directory`.
+- Archive term labels are derived from the new target term, not the current Events Backend contents. For example, transferring into `2026-Fall` archives the current frontend tabs as `Spring 2026 Leadership`, `Spring 2026 Directory`, and `Spring 2026 Attendance`.
+- Backend rollback archives are copied, locked, hidden, and registered for deletion after seven days.
+- Attendance/Excusals operational logs are cleared only after archive creation and confirmation. Attendance, Directory, and Excusals raw response tabs are preserved as hidden timestamped archives when their forms are structurally rebuilt and relinked.
+- After final confirmation, the workflow records phase progress and can resume after an Apps Script timeout. Directory changes are calculated from the rollback archive snapshot so AS-year advancement is not applied twice.
+- Transitions clear Directory role, flight, and squadron assignments. Academic-year transitions mark listed dropped cadets as `Dropped`, mark only original AS400s as `Commissioned` unless overridden, advance remaining cadet AS years once, leave AF Civ unchanged, and reset cadet rank from the resulting AS year.
+
+### Validation
+
+- Confirm archived frontend tabs exist, are hidden, use the previous term label, and have matching table names.
+- Confirm Events Backend contains the new term, expected training weeks, and Mando/LLAB/Secondary events, with no Third Hour definitions.
+- Confirm Directory marks dropped/commissioned cadets inactive, applies AS-year overrides when applicable, clears role/flight/squadron, and resets default ranks.
+- Confirm Leadership reflects Directory roles plus cadre/manual contacts.
+- Confirm Attendance matrix and both Attendance/Excusals forms were rebuilt from the new Events Backend.
+
+## Attendance
+
+### Purpose
+
+Attendance records form submissions in backend logs and derives the frontend attendance matrix from attendance events, excusals, and directory state.
+The v2 code set is `P`, `T`, `A`, `R`, `D`, `U`, `E`, `ES`, `MED`, and `N/A`.
+AS500 is a GMC year. AF Civ is neither GMC nor POC. Year-grouped lists place AS500 below AS300 and above AS250, with AF Civ below AS100.
+
+Attendance event columns are grouped by training week and ordered Mando, Secondary, then LLAB. POC Third Hour is retired: event refreshes remove its active definitions, attendance rebuilds ignore legacy definitions, and the Attendance and Excusals forms do not offer it. Each form submission restores the Attendance dropdown metadata and summary coloring after applying its incremental attendance values. Periodic Directory reconciliation also completes the full Attendance table, formatting, validation, and protection repair after a roster-driven matrix rebuild.
+
+### Operator Entry Points
+
+- Attendance Form submit trigger.
+- Authorized frontend Attendance cell edits, pastes and clears through the installed edit trigger.
+- Backend SHAMROCK menu actions for rebuilds, formatting, and bulk fills.
+- Events Backend definitions.
+
+### Data Touched
+
+- Attendance Backend.
+- Events Backend.
+- Frontend Attendance.
+- Current Attendance Form Responses tab and preserved hidden response archives when an operator performs a structural form rebuild.
+- Data Legend attendance codes.
+
+### Safeguards
+
+- Normal Directory/Event refreshes update existing Attendance Form questions and choices in place, avoiding full-form question recreation and repeated linked-sheet columns. Within each cadet subsection, the questions are restored to the canonical senior-to-junior AS-year order. Question labels use forms such as `Cadets (Delta) AS400 (Mando)` and `Cadets (Delta) AF Civ (Mando)`, without a duplicated `AS` prefix.
+- Roster question ordering retries temporary Forms failures without recreating questions. Setup keeps one correct submit trigger per form handler and removes stale or duplicate copies.
+- A blank attendance effect remains blank after rebuilding, including a withdrawn request with no prior attendance. Incremental updates match cadets and event headers separately in each workbook so a different frontend sort does not update another cadet.
+- Manual Attendance pastes persist every affected cadet/event, including explicit clears, before updating the backend matrix. They do not re-write the frontend range. Each correction has a linked audit record; stale or ambiguous headers/identities are rejected. Form submissions also persist their log before updating derived cells.
+- Bulk fills save the complete attendance log before changing either matrix. Incremental projections update only the selected cadet/event cells, resolve each workbook's row order independently, and recheck identities, headers and expected values immediately before writing. A changed target stops the projection with the saved log available for repair.
+- Native Attendance Form responses have a stable receipt per response/event. Retrying a saved response does not append it again or replay an old `P` over a later logged decision. Existing-receipt retries preserve conflicting frontend manual values, including clears, and report them for review. A previously unlogged delayed response with newer attendance records also requires review. Zero-selection responses retain a receipt without inventing attendance.
+- For a restored frontend with unlogged historical edits, use the [dry-run recovery procedure](../runbooks/ATTENDANCE_EDIT_RECOVERY.md). Neither a top-left audit value nor the current sorted row positions proves an entire historical paste. Unexplained differences block a refresh.
+- Attendance parsing recognizes those canonical question labels and retains compatibility with legacy duplicated-`AS` labels. The backend Attendance menu can repair blank cadet lists or missing event rows from preserved raw form responses without overwriting populated log rows.
+- The explicit `Rebuild Attendance Form (archive responses)` action briefly closes the form, preserves the existing linked response tab as a hidden timestamped archive, links a fresh clean response tab, verifies that it has no duplicate header names, and restores the prior open/closed state.
+- Directory and Excusals have matching explicit archive-and-relink rebuild actions. Routine setup and refreshes preserve their existing question IDs; structural rebuilds are reserved for schema repair and transitions.
+- Historical raw response tabs are preserved rather than merged or pruned in place. Attendance Backend remains the operational attendance log.
+
+### Validation
+
+- Submit a controlled attendance response.
+- Confirm the response is appended to Attendance Backend.
+- In an isolated test workbook, paste different codes over multiple cadets and events, clear a subset, and sort the rows. Confirm one log/audit record per affected cell, correct backend targets, and no writes to unrelated cells or fixed columns before testing replay.
+- Rebuild attendance and confirm the frontend matrix updates deterministically.
+- Change a roster field that affects Attendance, allow periodic Directory reconciliation to run, and confirm all active Attendance rows retain the standard table formatting, attendance-code validation, and protections.
+- Confirm Events Backend, Attendance, and both event-selection forms contain no POC Third Hour choices or columns after refreshing event artifacts.
+- Confirm AS500 cadets are counted as GMC and sort between AS300 and AS250.
+- Confirm AF Civ is available in AS-year dropdowns, remains outside GMC/POC counts, accepts any class year, and sorts below AS100.
+- Confirm each Attendance Form cadet subsection follows the canonical senior-to-junior AS-year order and question labels do not contain duplicated prefixes such as `AS AS400` or `AS AF Civ`.
+- Confirm attendance codes use the same validation presentation as the newest Attendance archive, validate against Data Legend options, and leave frontend table column types unset.
+- Confirm visible Attendance headers are left-aligned, event headers wrap, event/code cells use Plain text display with bold text, and `Overall`/`LLAB` percentage values are bold.
+- Confirm `Overall` and `LLAB` use the archive-style red-at-80%, amber-at-90%, and green-at-100% summary gradient.
+- Confirm stale blank rows are removed from the frontend matrix after cadets are removed or marked non-operational.
+- Run `Debug Attendance response columns` and confirm the current response tab reports no duplicate header names. After a structural rebuild, confirm the prior response tab is hidden and the new visible tab is named `Attendance Form Responses`.
+- For recovery validation, run `Repair Attendance Backend from responses`, confirm its completion counts, verify replacement records for previously blank cadet lists match the raw response and original log rows remain unchanged, and rebuild Attendance if a full deterministic matrix check is needed.
+
+### Event refresh scope
+
+`Sync & Refresh → Refresh Events artifacts` rebuilds both attendance matrices and updates selectable events in both Attendance and Excusals Forms. Attendance formatting, validation, tables, and frontend protections are restored once. The action preserves form questions and response history; cadet-roster changes use the Directory refresh workflow. It avoids the repeated roster update and full-workbook formatting that could exhaust the six-minute execution limit.
+
+After adding or removing an event, verify both matrices and both forms, then repeat the refresh to confirm no duplicate columns or questions. Missing form configuration fails before the matrix changes. To roll back an event change, restore its backend definition and refresh again.
+
+## Excusals
+
+### Purpose
+
+Excusals capture cadet requests, route decisions through backend/management sheets, update attendance effects, and send appropriate notifications.
+Requests use a requested outcome of `P`, `T`, `E`, `ES`, or `MED`; pending requests show as `R` in Attendance until leadership records a decision.
+The Excusals Form's `Excusal Details` section explains every attendance code and identifies `P`, `T`, `E`, `ES`, and `MED` as the available requested outcomes.
+
+Cadets receive an email when SHAMROCK records a request or decision. The
+confirmation and the outcome link to **My excusals**. Squadron Commanders
+receive their own request review email. A missing commander address leaves
+the cadet’s confirmation and decision deliverable.
+The separate management workbook has one active tab for each operational squadron. Backend administrators retain full operational access. Blue and Gold squadron commanders can edit only their own Decision cells; the wing commander, canonical flight commanders, and deputy flight commanders are viewers unless they are also administrators. Headers and request details remain protected from commander edits. Active tabs use native Google Sheets tables with the same green-header and white/gray-banded styling as frontend Directory. Decision dropdowns are backed by the workbook's hidden protected Data Legend and selected decisions are color-coded. The requested-outcome column is displayed as `Type` and its codes are centered.
+
+### Operator Entry Points
+
+- Excusal Form submit trigger.
+- Excusals Backend decision edits.
+- Excusals Management workbook edit trigger.
+- Excusals Backend and Excusals Management both process multi-row Decision edits row by row. The backend `Reconcile management decisions` action repairs missing backend decisions, verifies every authoritative decided excusal against the effective Attendance Backend log, and repairs affected attendance cells without rebuilding either matrix or resending historical decision emails. It also corrects a stale `R` when the log already contains the final outcome. Other differing frontend values are preserved and reported for review.
+- `Setup management spreadsheet` and `Reinitialize management sheets` also repair the Excusals Management edit trigger, removing stale copies attached to an older workbook before installing the canonical trigger on the active workbook.
+- If the configured management workbook is inaccessible, setup reports the access problem and keeps that workbook configured. Ask its owner to restore administrator access rather than creating a replacement.
+- Sharing recovery includes administrators from other Google domains, refreshes the protected decision legend, and verifies workbook access and all managed protections before reporting completion. The owner can run the audited sharing action from the script editor when a spreadsheet progress session is unavailable.
+- Historical decision reconciliation preserves later attendance reports, corrections, and newly pending requests; the completion message counts preserved newer records.
+- Backend SHAMROCK menu actions for cleanup, backfill, sync, and repair.
+- Semester and academic-year transitions, which archive the prior term's management tabs into the restricted admin workbook, clear the active queues, and refresh access from current Leadership assignments.
+
+### Data Touched
+
+- Excusals Backend.
+- Excusals Management workbook.
+- Attendance Backend/frontend Attendance.
+- Audit Backend.
+
+### Validation
+
+- Submit a controlled excusal request.
+- Confirm the `Excusal Details` section displays the attendance-code explanations and the allowed requested outcomes.
+- Confirm it appears in Excusals Backend and management surfaces.
+- Record a decision and confirm attendance effect updates.
+- Paste or fill a controlled multi-row Decision range and confirm every edited request receives its expected Attendance Backend log entry and matrix effect.
+- Run `Reconcile management decisions` and confirm its attendance-effect counts, then verify backend and frontend Attendance agree with the authoritative decided excusals.
+- Confirm a squadron commander can edit only Decision cells on their squadron tab, while flight commanders/deputies have view-only workbook access.
+- Confirm Blue/Gold tabs are native Sheets tables, the hidden management Data Legend supplies the strict Decision dropdown, and Approved/Denied/Withdrawn/Superseded selections display their managed colors.
+- After a transition, confirm prior management rows are in hidden, locked term archives in the admin workbook and active Blue/Gold management tabs are empty with access derived from the new Leadership assignments.
+- Confirm denied pre-event requests show `D`, denied post-event absences show `U`, and approved medical requests show `MED`.
+- Confirm related audit rows are written.
+
+### System tools
+
+Open **System tools** in your own Wing administrator workspace to see when SHAMROCK needs attention. **System health** checks automatically. A spreadsheet failure shows the time and reported cause. A publisher that stops checking in, an overdue Google update, a pause on record changes, or outgoing mail that needs review also raises an alert. **Google sync** shows what is waiting for the Main and Excusals spreadsheets and Google Forms, with recent confirmations for each.
+
+**Usage over the last 7 days** shows daily Google sync requests and outgoing notices created. When Cloudflare analytics is connected, it also shows database rows read and written across the installation. Each graph uses UTC days and includes today’s partial total. A dash indicates a missing measurement.
+
+**Your change history** lists up to 100 recent changes you prepared for review in the web panel, newest first. Use it after editing a record to confirm the result. **Preview only** means you prepared the change. **Saved** means SHAMROCK applied it. If a save was interrupted, select **Retry save** to retry the original change. **Continue preparation** resumes a partially prepared semester. Select **Needs follow-up only** to find interrupted saves and changes that require a fresh review. If you see **Needs review**, reopen the affected record and prepare a fresh change.
+
+### Wing admin Mail
+
+Open **Mail** in the Wing administrator workspace. Use **Find mail** to search
+by subject or To/CC address. Choose **Dates** to filter by when the status was
+last updated. On narrower screens, open **Filters** beside the search field for
+the date range, delivery status, and notice type. Sort by update time or subject
+and use **Previous** and **Next** to browse matching notices. While Mail loads or refreshes results,
+the table shows row placeholders and keeps the filters available.
+**Accepted by mail service** records
+handoff to the provider. Inbox receipt is a separate check.
+
+### Flight leadership notifications
+
+- Starting at 5:00 a.m. local time, SHAMROCK queues an event-day summary for each Flight in scope when an active Mando PT or LLAB is scheduled. The Flight Commander receives the email and the deputy is copied. If the commander’s address is missing, the deputy receives it directly.
+- The summary lists recorded attendance exceptions and links to **My Flight**. Use it to verify the roster and submit attendance after the event.
+- Sunday closeout starts at 5:00 p.m. local time and covers the previous Sunday through Saturday. The email lists absences and items that still need attention for that Flight.
+
+## Live Menu Progress
+
+### Purpose
+
+Every backend SHAMROCK menu action opens a modeless live-progress window instead of leaving the operator with only Google's generic `Running script` notice. The window presents the current plain-language stage, a short explanation, an operator hint, elapsed time, stage count when the workflow has meaningful phases, and a compact activity history.
+
+### Operator Behavior
+
+- The selected action starts from the progress window and continues server-side.
+- Confirmation and data-entry prompts are reflected as `Waiting for you`; answer the prompt in the spreadsheet to continue.
+- Long workflows report real milestones. Percentages are stage-based and do not claim row-by-row precision when the underlying Google API does not expose it.
+- Meaningful execution milestones—such as synced row counts, restored photo chips, table readiness, completed formatting phases and durations, and recoverable warnings—are distilled into operator-safe activity entries; full technical details remain in Apps Script logs.
+- Closing the progress window does not cancel the action.
+- Live updates use one non-overlapping polling chain: approximately every eight seconds while work is active and every twenty seconds while waiting for operator input. The server action's own completion response terminates polling immediately, even if a final progress read would fail. Closing or hiding the window disposes or pauses the chain, repeated connection failures back off sharply, and an absolute request/lifetime limit prevents an abandoned Google-hosted dialog frame from polling indefinitely.
+- Success, cancellation, background continuation, and failure are terminal states. Failures include the run ID needed to locate the matching Audit Backend and technical-log entries.
+- Installable triggers and form-submit automations do not open an interactive window because no operator is waiting in a spreadsheet UI; they continue to use technical and audit logging.
+
+### Validation
+
+- Run `Show menu help` and confirm the live-progress window advances from preparation to completion.
+- Run an action with confirmation and confirm the window shows `Waiting for you` until the spreadsheet prompt is answered.
+- Confirm the action still writes matching `started` and terminal Audit Backend rows with the same `run_id`.
+- Close the progress window during a harmless longer action and confirm the server-side action still completes.
+- After completion and after closing with either Close or the title-bar X, confirm Apps Script executions do not continue accumulating `getShamrockProgress` calls.
+
+## Audit Logging
+
+### Purpose
+
+Audit logging records operator actions and key automation outcomes so operators can troubleshoot failures and confirm completed work.
+
+### Operator Entry Points
+
+- Automatic through menu action wrappers and service calls.
+- Audit Backend review.
+- Apps Script execution logs.
+
+### Data Touched
+
+- Audit Backend.
+- Apps Script logs.
+
+### Validation
+
+- Run a harmless menu action.
+- Confirm Audit Backend has matching rows with the same `run_id`.
+- Confirm failures include enough error detail to troubleshoot without exposing unnecessary sensitive data.
+
+## Formatting And Protections
+
+### Purpose
+
+Formatting and protections keep the frontend usable as an interface while preserving backend/source-of-truth workflows.
+
+Dashboard is the single frontend home page. It combines end-user guidance with quick actions, roster and attendance metrics, current-versus-historical charts, and a full birthday calendar. Birthday rows are grouped by Sunday-through-Saturday week for the current year and use alternating group backgrounds; duplicate last names gain a first initial in the display label. The retired FAQ tab is removed rather than maintained as a separate reading surface.
+
+The Dashboard displays the original `System for Headcount & Accountability of Manpower, Readiness, Oversight, and Cadet Keeping` tagline. Its first two rows remain visible and unfrozen, the current-attendance-by-flight chart excludes Abroad, the two chart rows are contiguous without unused spacer bands, and rebuilds trim the page after the final generated content row.
+
+The visible frontend is limited to Dashboard, Leadership, Directory, and Attendance. Applying frontend protections fully locks and hides Data Legend, Dashboard Data, and every term-named Leadership/Directory/Attendance archive. Dashboard Data is ordered immediately after Data Legend. Chart values are mirrored beneath the chart overlays before Dashboard Data is hidden, and the graphics use native Sheets chart specifications with explicit source and axis settings.
+
+Accounts explicitly added as editors of the backend/admin workbook are treated as SHAMROCK administrators when frontend protections are applied. Those accounts are added to every managed frontend cell and sheet protection. Leadership-derived editors keep their narrower Leadership and Attendance-event access, and `MAIN_WORKBOOK_ALLOWED_EDITOR_EMAILS` remains available for exceptional additional accounts.
+
+### Operator Entry Points
+
+- Setup.
+- Backend SHAMROCK menu formatting/protection actions.
+- Script Properties for disabling main workbook formatting or column width changes when preserving manual UI polish.
+
+### Data Touched
+
+- Frontend/main workbook formatting, validations, hidden helper columns, and protections.
+- Backend/admin workbook formatting and protections.
+
+### Validation
+
+- Run the relevant formatting/protection action.
+- Confirm frontend core data ranges remain protected.
+- Confirm every explicit backend/admin workbook editor can edit protected frontend ranges, while non-admin access remains limited to its Leadership/Attendance scope.
+- Confirm dropdowns point to Data Legend ranges.
+- Confirm any intentionally manual formatting limitations are documented in the runbook.
+
+## Maintaining This Catalog
+
+When a feature changes, update only the sections that help an operator use, validate, or troubleshoot the system. Avoid copying implementation details that are already clearer in code or internal docs.
+
+### Navigation and getting started on the SHAMROCK site
+
+In **Leadership**, select a person in the organization chart or **Job roster** to open their contact card. The contact card spells out cadet ranks and shows the AS year when recorded. Office symbols appear in both Leadership views and in contact cards.
+
+In **Events → Edit event → Attendance roster & schedule details**, Expected cadets lists the active Directory roster. Select a Flight, AS year, graduation class, GMC, or POC to add its members. Select a fully checked group again to remove its members. Individual checkboxes allow exceptions. Editing an event preserves previously recorded eligibility for cadets who have since left the roster.
+
+After profile registration, the personal workspace opens to **My attendance**. The first menu section, **My records**, keeps attendance, excusals, and profile together. **Attendance operations** contains Submit attendance and any authorized Flight or Squadron work. **Wing resources** leads to Wing overview, Cadet directory, Leadership, and Signature Block. An unbookmarked visit to the administrator workspace opens **Wing overview**. The SHAMROCK logo returns to the home page for the current workspace. Old administrator Signature Block bookmarks open the administrator workspace home page.
+
+The welcome prompt offers **Start guide** and **Dismiss**. To return, select **Getting started** in the account section at the bottom of the sidebar. On a phone, open **Menu** first. Each lesson floats beside the control it describes. When a lesson moves to a different page, follow the highlighted menu links. Open an editor as usual to practice. The guide returns when you close the editor. The lesson title and step count appear in the same row. Select **×** beside the count or press Escape to close the guide. Choose **Finish guide** to mark the guide complete. SHAMROCK offers the welcome prompt once per account. Select **Dismiss** to close it immediately. **Getting started** stays available whenever you want help. An unfinished guide resumes at the furthest step you reached, and you can replay a completed guide from the beginning. SHAMROCK saves progress to your account so it follows you across browsers and devices. New cadets can see the welcome prompt after they create a profile.
+
+| Assigned guide | Who sees it | Tasks covered |
+| --- | --- | --- |
+| Cadet essentials | Cadets with an active profile | Read attendance, request a correction or excusal, edit your profile, and submit attendance. |
+| Crosstown attendance | Cadets at Saint Mary’s, Holy Cross, Trine, and Valparaiso | Verify your school and choose the applicable PT roster. |
+| Flight Commander and Deputy Flight Commander | Flight Commanders and Deputy Flight Commanders | Follow the Flight roster, review flags routed to the Flight, and check excusal status. |
+| Squadron Commander | Squadron Commanders | Decide attendance corrections and excusal requests for the Squadron. |
+| SHAMROCK administration | Full Wing administrators in their administrator workspace | Check Wing activity, manage events and cadet records, find pending excusals, and locate system and semester tools. |
+
+On phones, the **Excusal queue** keeps each cadet, event, code, reason, submission time and decision status together. **My excusals** shows the cadet's request and any decision reason in the same entry.
+
+Save and clipboard confirmations in the web panel appear briefly at the bottom right on desktop and at the bottom center on phones. Select **Dismiss notification** to close one immediately.
+
+Every active cadet can open **Leadership**, search the Wing organization chart and select a person to see their contact information. On **Cadet directory**, members can filter the active Directory by squadron, flight, AS year, status, or a displayed field such as AFSC. Select a column heading to sort it and select it again to reverse the order. **Columns** saves the member’s visible fields separately from administrator preferences. In **My profile**, the photo link is beside the portrait and the CIP and officer classification references are beside their respective fields.
+
+Every active cadet can open **Wing overview**. It opens with the active roster, GMC, POC, crosstown and far crosstown counts. Crosstowns includes Saint Mary’s, Holy Cross, Trine and Valparaiso. Far crosstowns counts Trine and Valparaiso within that total. On narrower workspaces, the attendance, birthday and chart cards stack in one column. Wing attendance shows Overall and LLAB attendance with the percentage-point change from the previous semester when available. Wing birthdays lists cadets celebrating this week, or the next birthdays when the week is quiet. Each entry shows the cadet’s surname followed by the month and day in parentheses. Underlined dates have birthdays in the selected flight. Select anywhere on a numbered week row to see its full Sunday–Saturday list, including days across a month boundary. The week containing January 1 is calendar week 1. Use the reset beside the month arrows to return to the default agenda with your flight filter.
+
+The **Excusal queue** opens to requests awaiting a decision, oldest submission first. Under **Sort by**, you can also choose **Newest submission time**, **Earliest event date**, or **Latest event date**. On small screens, squadron commanders can select **Approve**, **Deny**, **Withdraw**, or **Supersede** directly on an eligible request, then confirm. On wide screens, **More** contains Withdraw and Supersede. Selecting a request row opens its full reason and any previous decision note. The confirmation shows the cadet, flight, event, attendance code, submission time and full reason. A decision note is optional. Web timestamps include the year and use 24-hour time. The cadet name uses the flight color and the second column shows the requested code. The queue displays the full request reason and, when available, the submission time beside its status.
+
+In **My profile**, cadets manage contact information, academics and career details, and their Directory photo. Fields stack in one column when the form narrows. Type part of a residence, university, home state, CIP broad area, or AFSC and choose a Directory Form option. Enter a CIP code as 00.0000. Phone fields accept ten-digit domestic numbers or international numbers starting with +. A saved Google Drive photo displays when the browser can access it. Cadets can open the original HTTPS photo link, replace it, or clear it and save. The arrow in the preview header opens the original. Photo previews use the existing file permissions.
+
+On **My Flight**, select a current flight member’s name in Flight attendance or Flagged attendance to open their contact card. Email and phone links use the cadet’s Directory contact information. Flight Commanders and deputies can select a colored attendance cell to correct or clear its mark for a current member of their Flight on the event roster. Enter a reason and save. The Flight roll refreshes with the saved mark, and D1 keeps an audit record.
+
+**Leadership** opens the Cadet Wing organization chart. The Detachment Commander supervises the Operations Officer, who supervises the Cadet Wing Commander. Cadre offices use their recorded supervisor. Each flight shows its commander, deputy, flight appointments and a roster of cadets without an appointment. Select an office or flight title to focus on its reporting chain. The full Wing and focused branches use the same reporting layout. On wide screens, direct reports can extend into the space below neighboring offices whose branches end earlier. Each horizontal line joins the offices or reporting columns that share one parent. On smaller laptops, search, **Job roster**, the branch selector and available editing actions share a row below the title. In narrow layouts the branch selector moves below search. Reporting lines run beside the stacked office cards. Selecting a branch brings its direct reports into view. Select a report title to continue down the chain. A focused flight also opens its cadet roster. Use **Back** to move up one level or choose **Entire Wing** to reset the chart. Select a person’s name to open their contact card. For cadets, the chart reads names, ranks, appointments, contact email and personal phone from the Directory. Leadership supplies office-specific details and maintains standalone cadre contacts. Authorized editors can manage the contact from that panel.
+
+**My Flight** opens to the Flight’s eligible roster for the current scheduled event, with each cadet’s effective attendance code. Overlapping events show the most recently started session. Between events the roster advances to the next scheduled event. Select the event name to inspect another scheduled event for the Flight. Choose **Follow current event** to resume automatic selection. Reload the page for fresh marks. Open attendance flags appear below the roster. Flight Commanders and Deputy Flight Commanders can approve or deny attendance corrections for their assigned Flight. The cadet must belong to the Flight both now and on the event roster. Squadron Commanders can also review requests in their own Squadron.
+
+**My attendance** lists one event per row with Overall and LLAB percentages above it. Select an attendance mark (including an unmarked event), choose the requested code, and enter a reason. Flight Commanders can review eligible requests in **My Flight**. Squadron Commanders can review them in **Attendance corrections**. Approval checks the recorded versions and queues a spreadsheet refresh. Earlier free-text flags remain available for Flight review. **My excusals** shows previous requests above the submission form. Open the event dropdown and pick a type. The dropdown closes. Reopen the same field to select an event of that type or switch to another type. The plus beside the first event adds another event. The × removes an added event.
+
+Every active cadet can open **Cadet directory** for a read-only wing directory with rank, name, AS year, flight, squadron, role, university, email, phone number, Directory photo, graduation year, CIP broad area and code, AFSC and active roster status. Search or filter by flight. In Cadet directory and current or historical Attendance records, **Table zoom** adjusts the table independently of the controls. On phones it starts at 50% and is available in **Filters**. The browser remembers the setting separately for those pages.
+
+**Submit attendance** shows the event selector after the cadet chooses an event type. Search by first or last name while checking off present cadets. Searching preserves all selections. **Save for later** keeps one report in this browser for the signed-in cadet. Reopening Submit attendance restores the event and selections. Save again to keep later edits. SHAMROCK rechecks eligibility when restoring selections. Successful submission clears the saved report. View as uses a separate draft for that preview session. Submission records only the cadets selected as present. Unselected cadets keep their existing attendance. Cadets are grouped by AS year in Directory order, then alphabetically by last and first name. LLAB and other events use the signed-in cadet’s Flight. For Mando PT, Trine and Valparaiso each report their own school across Flights. Other cadets report their Flight’s Mando group excluding Trine and Valparaiso. Secondary PT includes eligible cadets across Flights. Cross-Flight submissions record selected cadets as present under their respective Flights. Each event’s roster still determines eligibility. **Show all cadets**, beside **Save for later**, lets you search all active cadets. Use this view to mark any cadet on the event roster present, including cadets from other Flights or campuses. The expanded list shows each cadet’s Flight under their name. Choose **Show default roster** to return to the automatic view. Saved drafts remember the expanded view.
+
+In **View as**, a full Wing administrator can act in an active cadet workspace and submit authorized attendance, excusal and directory edits. Receipts identify the effective account and reference the administrator’s audited entry. A unique active Directory assignment supports delegated edits before the cadet’s first sign-in. The administrator’s action does not verify ownership of the cadet’s Google account. Cadets using a personal address can add their school address under **My profile → Contact email** and ask a Directory administrator to update their sign-in. The normal write pause applies.
+
+In the Wing administrator workspace, open **Cadets** and check **SHAMROCK sign-in**
+in the cadet’s editor. Change only **Email** to the cadet’s school address and
+apply the reviewed change. A single verified cadet-only account can be retired
+when managed Google sharing stays the same. The cadet verifies the new school
+address at sign-in to reconnect to the same profile. For multiple bindings,
+privileged accounts, or managed Google sharing changes, a permission manager
+reviews the change through the protected **Directory** workflow.
+
+On Attendance records, hover or focus a mark to highlight the cadet and event. Click to select one cell, Shift-click for a rectangle, and Command-click (Mac) or Ctrl-click to toggle individual cells. Shift with an arrow key extends the range. Escape clears it. Use the single-cell action or double-click to open an authorized correction or personal review. Multi-cell selection is local to the page.
+
+When you revisit a website tab in the same session, SHAMROCK can show its recent records immediately while checking for updates. Tabs without a recent copy show layout placeholders while their records load. Mail also keeps its current search and results as you switch tabs.
+
+The web app’s Flight filters list Alpha, Bravo, Charlie, Delta, Echo, Foxtrot, and Abroad in that order when available. Any other Flight labels follow in alphabetical order.
+
+On phones, search, filters, and page actions share one row. On **Events**, the sliders open the semester, type, and sort controls, the calendar opens **Change schedule**, and the plus adds an event. On **Cadet directory**, the columns icon opens the column picker and the plus adds a cadet.
+
+In the leadership workspace, **Attendance records → Semester** shows the current matrix and the archived semesters available to your account. Past semesters open as read-only reports. Existing History bookmarks open this same workspace. On phones, **Filters** opens the flight, AS year, and sort controls. The list icon beside the Cadet heading opens the attendance code key in both current and archived matrices.
+
+Selecting eligible attendance cells opens the correction panel. The panel follows the selection until it is closed. Shift selects a range and Command or Ctrl toggles individual cells. Cadets can send several events for Flight review with one code and reason. Authorized leadership can review and apply corrections to several eligible cells together. Each correction retains its own receipt.
+
+On **Cadet directory**, choose **Squadron** to filter the roster and its Flight choices, or **Entire wing** to see all accessible cadets. The Excusal queue also offers a Squadron filter when requests from multiple squadrons are visible. Cadet combines the portrait, name and rank. Under **Columns**, you can hide Cadet and choose individual fields such as Last name and AFSC. To filter by roster status, choose **Status** in **Columns → Filter column**. **Copy table** pastes the selected columns into a spreadsheet. **Download CSV** exports the same headers and rows in the current filter and sort order. The browser remembers your column choices. Select a column heading to sort by it and select it again to reverse the order. **Sort by → Default** restores AS seniority followed by last and first name.
+
+Squadron and university labels have distinct colors. Residence colors identify men’s halls, women’s halls, and other housing. Select a Directory portrait or its initials to preview it. **Open original photo** is available inside the preview.
+
+The maintainer Assistant chooses its context from the question. Ask about Wing performance for a semester comparison, describe a bug for a source-backed proposal, or request a redesign for a plan and tests.
+
+On **Assistant**, type a question in the centered message box. During a conversation, the message box stays below the scrolling replies. Enter sends and Shift+Enter inserts a new line. Replies support headings, lists, tables and code blocks.
+
+In Assistant, select **New chat** to start a separate conversation or open **Recent chats** in the page header to revisit one. The hosted panel retains completed exchanges for 90 days for the authorized account. Conversations from before history was enabled are unavailable.
+
+The Cadet directory initially shows the combined Cadet column and all Directory details. **Columns** remembers your selection, including separate last name, first name, and rank when needed for export.
+With editing access, click a cell to open that cadet’s profile at the corresponding field. Squadron opens the Flight selector, which determines the squadron. The pencil opens the profile from the top, and photo buttons open a preview.
+
+In the Assistant, the owner can request “Cancel” followed by an exact current-semester event name. Review the event and semester, then select **Approve cancellation**. The Assistant uses the Events page’s reviewed change and checks the saved status. A missing or ambiguous event does not produce an approval.
+
+The owner can also ask the Assistant for active cadets by campus, active leadership contact coverage, the number of pending excusals for active events, and current-semester event counts by type and status. Attendance reports can include flight and historical semester comparisons. Operational reports send counts to the model and keep contact details and excusal explanations inside SHAMROCK.
+
+Full Wing administrators can open **Assistant** directly below **Overview** in the production administrator navigation. Switching to **View as** hides Assistant until the administrator returns to their own view. A Wing read grant alone does not qualify. Each administrator has private chat history and uses the shared spending allowance. The owner can run repository tests and approve website releases in staging.
+
+Ask who has SHAMROCK administrator access to list active Wing panel accounts from access grants. The Assistant can identify this directory by the meaning of the question. The list identifies which accounts can manage permissions and refreshes when the conversation is reopened. Follow-ups use current access records to explain the accounts mentioned in the conversation. SHAMROCK displays the full list locally. The model receives roles and identity-link status, with account labels only when already present in the conversation. Access-change requests can identify a Directory match and clarify the intended scope. For an ordinary Wing administrator, review the matched school account and capabilities, then select **Approve Wing access** within 15 minutes. This grants Wing panel access for the verified school login. The full Wing grant includes Assistant and View as. Permission management, workbook sharing and website release approval are separate. Changes must be enabled for an approval to take effect.
+
+The same answer separately lists operational backend workbook owners and editors from the latest verified Google Drive permission list. The displayed timestamp distinguishes this list from current panel access. To refresh it, run `scripts/read-workbook-administrators.mjs` with the backend file ID and a Google Drive read token in its documented environment variables, then pipe the JSON to the real-data staging HISTORY_FILES key `assistant/admin-directory/v1`. The source workbook is read-only during this check.
+
+For named roster questions, ask “Whose birthdays are in May?” or “Who is in Alpha Flight?” Birthday answers use the active directory’s month and day, ordered by day. These lists load directly for the signed-in owner and reopen against the current records.
+
+For career and major questions, the Assistant can select the Directory as a reporting source. It receives counts of active cadets by desired AFSC and academic field. Unknown entries and missing responses are counted separately. The two distributions do not show which particular cadets chose both.
+
+Directory questions can combine AS year, flight, squadron, school, class year, academic field and desired AFSC. Ask for a count, breakdown or names, then narrow the previous result in the same chat. SHAMROCK saves the matched record IDs in that owner’s conversation. Names are resolved inside the panel from currently authorized active records; the model receives field choices and the conversation, without the result IDs or names.
+
+In the Assistant, the sidebar button beside the title opens recent conversations. Conversations are grouped by date, with two lines available for longer titles. Search across all dates or select **New chat** at the top. Closing the drawer returns to the same conversation.
+
+The Assistant can suggest improvements and discuss your selection. Ask it to implement the selected change when you want a tested proposal.
+
+On phones, open **Menu** on a cadet page to find **View as administrator** in the account section at the bottom. **Exit view** appears in the same section. A verified personal Google login and a Wing grant for the same school email and Directory record use the same Wing workspace. **View as administrator** opens **Wing overview** when the signed-in or selected cadet has Wing access. The administrator menu contains Wing pages. Select **Exit view** to return to the cadet’s personal workspace. The personal workspace opens to **My attendance**. View as opens the selected Directory cadet’s usual home page. A Google login linked to a school administrator account uses that administrator’s access throughout the visit. During View as, **Exit view** returns to the signed-in account, including when administrator access was revoked while the view was open. SHAMROCK automatically retries brief interruptions while opening a workspace or loading its menu. If the selected cadet’s access changes and the view ends, SHAMROCK returns you to your own workspace.
+
+Cadets can update their first and last names, AS year, rank, and university under **My profile**. Select **Save changes** to update the Directory.
+Cadets may also select a non-command position in their assigned Flight. A Directory manager handles command or combined roles. Contact email is shared in the cadet Directory. Clearing it restores the school address. Google sign-in, permission grants, and official notifications use the school address.
+
+### Web Leadership and semester planning
+
+In **Leadership**, select someone’s name to see the office symbol for that
+duty title. **Job roster** shows duty titles, office symbols, and current
+occupants, including vacant positions. Wing administrators can add positions,
+set reporting lines, and enter symbols through **Edit organization**.
+
+In **Semester planning**, use **Manage Flights and Squadrons** to review
+catalog changes or **Import assignments** to preview Flight changes and
+appointments from a CSV or TSV spreadsheet export. A Squadron column can
+confirm the expected parent for an imported Flight. Assignments take effect
+after the reviewed semester plan is activated. See the
+[web organization workflow](../runbooks/D1_ORGANIZATIONAL_CATALOG.md#web-leadership-and-semester-planning)
+for the file columns and Google permission review.
+
+### Signature Block
+
+In the cadet workspace, open **Signature Block** to copy a cadet email, staff summary sheet, memorandum,
+or memorandum-for-record signature. The page also provides the memorandum FROM
+block and the Air Force Papers identification line. First and last names come
+from your cadet profile when available. SHAMROCK automatically saves the optional
+middle name or initial to your signed-in account and fills it in on future
+visits. Clear the field to remove it. Other edits on this page are temporary.
+Type phone digits and SHAMROCK adds punctuation. Air Force Papers use your
+initials and today’s date in the Detachment’s time zone. Enter the full
+ten-digit number when using DSN.
+
+A **duty title** is the name of your job. An **office symbol** is its
+organizational code. If your job has no listed symbol, use your Flight’s
+symbol. Leave the duty title blank when you have no assigned position.
+
+Both memorandum signatures start with `//SIGNED//`. The memorandum signature
+uses your uppercase name, cadet rank, and AFROTC, followed by your duty title
+when assigned. The memorandum-for-record signature uses your uppercase name
+and office symbol.
